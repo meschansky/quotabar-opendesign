@@ -16,7 +16,7 @@
 [![License](https://img.shields.io/badge/license-MIT-black)](LICENSE)
 
 QuotaBar is a macOS menu-bar app that shows how much of each AI coding service's quota
-you have used, when each window resets, and roughly what it has cost — for twenty-one
+you have used, when each window resets, and roughly what it has cost for 22
 providers, read and worked out on your own Mac. No account, no telemetry.
 
 [Download](https://github.com/QuotaBar/QuotaBar/releases/latest) ·
@@ -115,6 +115,7 @@ Latest release **0.6.1** (2026-10-31) · [full changelog](CHANGELOG.en.md)
 QuotaBar reads each service from a sign-in you already have and shows what matters: the plan, how much of each window is used, when it resets, and the estimated spend — all read and worked out on your Mac.
 
 - **Signed-in CLIs and apps are read on their own**, with nothing to paste: Codex, Claude, Cursor, Grok, Antigravity, OpenCode Go, Kimi Code, z.ai (via ZCode), MiniMax (via MiniMax Code), Qoder, GitHub Copilot, Windsurf and Kiro. A few sign-ins — Qoder's and Grok Bot's — are encrypted with a key macOS asks about once; press **Allow keychain access** and choose Always Allow.
+- **OpenDesign** connects through browser approval from Settings, with an existing local OpenDesign sign-in as an alternative.
 - **Paste a key or cookie** for a service with no local sign-in: DeepSeek, OpenRouter, Manus, Qwen, Alibaba, Volcengine, Zhipu GLM and Xiaomi MiMo.
 
 Services marked *experimental* are built from the providers' own consoles and CLIs and not yet checked against a live account; Settings labels them.

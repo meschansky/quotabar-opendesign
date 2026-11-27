@@ -755,6 +755,7 @@ public enum ProviderRegistry {
         case .kimi: KimiProvider()
         case .zai: ZaiProvider()
         case .opencodeGo: OpenCodeGoProvider()
+        case .opendesign: OpenDesignProvider()
         case .minimax: MiniMaxProvider()
         case .manus: ManusProvider()
         case .deepseek: DeepSeekProvider()

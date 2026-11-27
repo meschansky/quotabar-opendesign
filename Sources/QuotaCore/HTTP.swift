@@ -37,6 +37,15 @@ public typealias HTTPSend = @Sendable (
 ) async throws -> HTTPResponse
 
 public enum HTTP {
+    private final class NoRedirects: NSObject, URLSessionTaskDelegate, Sendable {
+        func urlSession(
+            _ session: URLSession, task: URLSessionTask,
+            willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest
+        ) async -> URLRequest? {
+            nil
+        }
+    }
+
     private static let sessionLock = NSLock()
     nonisolated(unsafe) private static var currentSession = makeSession(proxy: nil)
     nonisolated(unsafe) private static var currentProxy = ""
@@ -75,9 +84,10 @@ public enum HTTP {
     private static let requestLog = ProcessInfo.processInfo.environment["QUOTABAR_HTTP_LOG"]
     private static let requestLogLock = NSLock()
 
-    private static func logRequest(_ method: String, _ url: URL, status: Int) {
+    private static func logRequest(_ method: String, _ url: URL, status: Int, includePath: Bool) {
         guard let path = requestLog else { return }
-        let line = "\(String(format: "%.3f", Date().timeIntervalSince1970)) \(method) \(url.host ?? "") \(url.path) \(status)\n"
+        let requestPath = includePath ? url.path : "[redacted]"
+        let line = "\(String(format: "%.3f", Date().timeIntervalSince1970)) \(method) \(url.host ?? "") \(requestPath) \(status)\n"
         requestLogLock.withLock {
             if !FileManager.default.fileExists(atPath: path) { FileManager.default.createFile(atPath: path, contents: nil) }
             guard let handle = FileHandle(forWritingAtPath: path) else { return }
@@ -94,7 +104,9 @@ public enum HTTP {
         _ url: URL,
         headers: [String: String] = [:],
         body: Data? = nil,
-        timeout: TimeInterval = 20) async throws -> HTTPResponse
+        timeout: TimeInterval = 20,
+        followRedirects: Bool = true,
+        logPath: Bool = true) async throws -> HTTPResponse
     {
         var request = URLRequest(url: url)
         request.httpMethod = method
@@ -104,11 +116,12 @@ public enum HTTP {
         }
         request.httpBody = body
         do {
-            let (data, response) = try await session.data(for: request)
+            let (data, response) = try await session.data(
+                for: request, delegate: followRedirects ? nil : NoRedirects())
             guard let http = response as? HTTPURLResponse else {
                 throw ProviderError.badResponse
             }
-            logRequest(method, url, status: http.statusCode)
+            logRequest(method, url, status: http.statusCode, includePath: logPath)
             return HTTPResponse(status: http.statusCode, data: data, url: http.url)
         } catch let error as ProviderError {
             throw error

@@ -228,7 +228,7 @@ final class ProviderRegistryTests: XCTestCase {
 
     func testAutomaticProvidersHaveNoCredentialField() {
         // These read an existing CLI session; showing a paste box would be wrong.
-        for id in [ProviderID.codex, .claude, .antigravity] {
+        for id in [ProviderID.codex, .claude, .antigravity, .opendesign] {
             XCTAssertNil(id.credentialHint, "\(id) should not ask for a pasted secret")
         }
     }

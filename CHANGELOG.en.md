@@ -3,6 +3,14 @@
 New features, style changes and fixes in the QuotaBar app, newest first by version and day.
 Server moves, the website, and build or release scripts don't change the app itself and aren't recorded here.
 
+## Unreleased
+
+### 2026-11-27
+
+#### Added
+
+- OpenDesign shows the five-hour and weekly Coding Plan windows and reset times. Sign in with your browser from Settings, or use an existing local OpenDesign session.
+
 ## 0.6.1 · 2026-10-31
 
 ### 2026-10-31

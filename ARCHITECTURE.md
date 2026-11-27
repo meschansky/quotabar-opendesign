@@ -667,7 +667,12 @@ Six ways a provider gets its credential, in order of preference:
    Kimi Code app and the `kimi` CLI, with the older CLI's `~/.kimi` copy only
    where Kimi Code has never run; renewed here, see below. A file whose access
    and refresh tokens have both run out is no session, and `UsageStore` reads
-   Kimi again when Kimi Code rewrites the file), read in the clear.
+   Kimi again when Kimi Code rewrites the file), and OpenDesign
+   (`~/.amr/config.json`, production profile, read-only fallback). OpenDesign
+   also supports device authorization from Settings. The user approves in
+   their browser and QuotaBar stores the control key in the login keychain.
+   The authorization flow and quota requests use the shared proxy-aware HTTP
+   client and fixed OpenDesign endpoints.
 2. **Another app's keychain item** — Claude Code. Each `CLAUDE_CONFIG_DIR` gets
    an item of its own, `Claude Code-credentials-<first 8 hex of sha256(dir)>`,
    written by the same `security add-generic-password`; `ClaudeSignIns` finds

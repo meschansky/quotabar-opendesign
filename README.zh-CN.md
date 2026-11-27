@@ -16,7 +16,7 @@
 [![License](https://img.shields.io/badge/license-MIT-black)](LICENSE)
 
 QuotaBar 是一款 macOS 菜单栏应用，显示每个 AI 编码服务的额度用了多少、各个窗口何时重置、
-大约花了多少钱。支持 21 个服务商，全部在你自己的 Mac 上读取和计算。无需注册账号，没有任何统计上报。
+大约花了多少钱。支持 22 个服务商，全部在你自己的 Mac 上读取和计算。无需注册账号，没有任何统计上报。
 
 [下载](https://github.com/QuotaBar/QuotaBar/releases/latest) ·
 [官网](https://quota.bar) ·
@@ -114,6 +114,7 @@ Gatekeeper 可以直接打开。
 QuotaBar 用你已有的登录读取每个服务，显示你真正关心的信息：套餐、每个窗口用了多少、什么时候重置、以及估算花费——全部在本机读取和计算。
 
 - **已登录的 CLI 和应用会自动读取**，不用粘贴任何东西：Codex、Claude、Cursor、Grok、Antigravity、OpenCode Go、Kimi Code、z.ai（经 ZCode）、MiniMax（经 MiniMax Code）、Qoder、GitHub Copilot、Windsurf、Kiro。其中少数——Qoder 和 Grok Bot 的登录——用钥匙串里的密钥加密，macOS 会询问一次：点**允许访问钥匙串**并选「始终允许」即可。
+- **OpenDesign** 可在设置中通过浏览器授权连接，也可使用本机已有的 OpenDesign 登录。
 - **粘贴密钥或 Cookie**：没有本机登录的服务——DeepSeek、OpenRouter、Manus、千问、阿里云百炼、火山方舟、智谱 GLM、小米 MiMo。
 
 标注为*实验性*的服务按各家自己的控制台和命令行实现，尚未在真实账号上验证，设置里会标明。

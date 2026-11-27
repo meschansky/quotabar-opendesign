@@ -276,6 +276,7 @@ public enum ProviderID: String, CaseIterable, Codable, Sendable, Identifiable {
     case kimi
     case zai
     case opencodeGo = "opencode-go"
+    case opendesign
     case minimax
     case antigravity
     case manus
@@ -322,6 +323,7 @@ public enum ProviderID: String, CaseIterable, Codable, Sendable, Identifiable {
         case .kimi: "Kimi Code"
         case .zai: "z.ai"
         case .opencodeGo: "OpenCode Go"
+        case .opendesign: "OpenDesign"
         case .minimax: "MiniMax"
         case .manus: "Manus"
         case .deepseek: "DeepSeek"
@@ -351,6 +353,7 @@ public enum ProviderID: String, CaseIterable, Codable, Sendable, Identifiable {
         case .kimi: "moon.stars"
         case .zai: "z.square"
         case .opencodeGo: "curlybraces"
+        case .opendesign: "cursorarrow.rays"
         case .minimax: "square.stack.3d.up"
         case .manus: "hand.raised"
         case .deepseek: "magnifyingglass"
@@ -378,6 +381,7 @@ public enum ProviderID: String, CaseIterable, Codable, Sendable, Identifiable {
         case .kimi: "FF7A45"
         case .zai: "8E8EF7"
         case .opencodeGo: "5B8DEF"
+        case .opendesign: "8B8B95"
         case .minimax: "E5484D"
         case .manus: "B08968"
         case .deepseek: "4D9F7B"
@@ -405,6 +409,7 @@ public enum ProviderID: String, CaseIterable, Codable, Sendable, Identifiable {
         case .kimi: URL(string: "https://www.kimi.com/code/console")
         case .zai: URL(string: "https://z.ai/manage-apikey/coding-plan/personal/my-plan")
         case .opencodeGo: URL(string: "https://opencode.ai")
+        case .opendesign: URL(string: "https://open-design.ai/cloud")
         case .minimax: URL(string: "https://platform.minimax.io/user-center/payment/coding-plan")
         case .manus: URL(string: "https://manus.im")
         case .deepseek: URL(string: "https://platform.deepseek.com/usage")
@@ -426,7 +431,7 @@ public enum ProviderID: String, CaseIterable, Codable, Sendable, Identifiable {
     /// nil = credentials are discovered locally (CLI login files / Keychain).
     public var credentialHint: String? {
         switch self {
-        case .codex, .claude, .antigravity:
+        case .codex, .claude, .antigravity, .opendesign:
             return nil
         case .qwen:
             return L10n.t(
@@ -505,6 +510,9 @@ public enum ProviderID: String, CaseIterable, Codable, Sendable, Identifiable {
         case .volcengine: return L10n.t(
             "Install arkcli and run `arkcli auth login`.",
             "安装 arkcli 并运行 `arkcli auth login` 登录。")
+        case .opendesign: return L10n.t(
+            "Choose Sign in to OpenDesign and approve access in your browser.",
+            "选择登录 OpenDesign，并在浏览器中批准访问。")
         case .windsurf: return L10n.t(
             "Open Windsurf and sign in once; the plan it caches on this Mac is read.",
             "打开 Windsurf 并登录一次，会读取它在本机缓存的套餐信息。")

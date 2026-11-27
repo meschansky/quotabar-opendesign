@@ -440,6 +440,12 @@ private struct CredentialEditor: View {
                 .padding(.top, Design.rowLabelInset + 2)
             }
 
+            if id == .opendesign {
+                SettingRow(L10n.t("OpenDesign account", "OpenDesign 账号")) {
+                    OpenDesignSignInSettings(store: store)
+                }
+            }
+
             // The page's reading, in full, here rather than behind a link:
             // the owner wants to see it, not be sent to it.
             if let status = store.serviceStatus[id] {
