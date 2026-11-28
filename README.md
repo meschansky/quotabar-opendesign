@@ -50,42 +50,39 @@ English and Simplified Chinese and follows the system language unless you pick o
 <!-- changelog:start -->
 <!-- Generated from CHANGELOG.en.md by Scripts/sync_changelog.py. Do not edit by hand. -->
 
-Latest release **0.6.1** (2026-10-31) · [full changelog](CHANGELOG.en.md)
+Latest release **0.6.5** (2026-11-28) · [full changelog](CHANGELOG.en.md)
 
 <details open>
-<summary><b>2026-10-31</b> · 0.6.1 · 3 changed</summary>
+<summary><b>2026-11-28</b> · 0.6.5 · 1 changed</summary>
 
 **Changed**
 
-- Claude's plans are renamed: Max 5x shows as Max and Max 20x as Ultra, at the same price. Readings Quota Run kept under the old names count with the Max and Ultra boards, so no result is lost.
-- A verified Ultra account has no 5-hour limit, so its card shows the week and Fable only, with no empty 5-hour bar; a menu bar ring that followed the 5-hour limit follows the fullest limit instead. Max and accounts not yet verified still have the 5-hour limit and show it as before.
-- The MiniMax card shows an email address or no account at all: an account with no address bound, such as one made with a phone number, no longer shows its nickname.
+- The X subscription's card no longer draws the API balance over its limit, only the limit's bar. In the menu-bar panel the balance is listed under the card's arrow with the other credits; the dock's card leaves it out. 0.6.4 needed it ticked under Hide Limits to go away, and that item is gone.
 
 </details>
 
 <details>
-<summary><b>2026-10-30</b> · 0.6.0 · 4 added · 1 fixed</summary>
+<summary><b>2026-11-28</b> · 0.6.4 · 1 added · 3 fixed</summary>
 
 **Added**
 
-- z.ai is read automatically when ZCode is signed in on this Mac, with no API key to paste and no need to open ZCode. The card shows the plan, such as Lite, and usage to a fraction of a percent from the actual counts.
-- MiniMax is read automatically when MiniMax Code is signed in, Global or China edition, with the plan's name, such as Go, and the account — its name, for an account without an address. Its sign-in lasts an hour; while QuotaBar runs it renews and saves the sign-in the way MiniMax Code does, so readings stay current with MiniMax Code closed.
-- Antigravity is read with the app closed, for as long as its sign-in lasts: once the token it saved runs out after an hour, QuotaBar renews one of its own from the saved refresh token and keeps it in memory only, leaving Antigravity's sign-in untouched and signed in. The card still names the account signed in.
-- Qoder's plan and credits are read automatically when the Qoder app is signed in, with no Cookie to paste and no need to open Qoder. Its sign-in is encrypted with a key in the keychain, so macOS asks once on the first read — press “Allow keychain access” in Settings or on the card and choose Always Allow. A qoder.com Cookie can still be pasted in Settings for an account without the app.
+- The X subscription's card can leave out the API balance and keep only the limit's bar: tick Balance under Hide Limits in the card's menu. Low-balance alerts are unaffected.
 
 **Fixed**
 
-- A pasted MiniMax API key read no quota at all: the reply is now read by the fields MiniMax actually sends, and calls left are no longer shown as calls used.
+- Once a Claude or Grok sign-in had run out and one renewal failed, every refresh for the next half hour showed old figures. A failed renewal is now tried again after 5 minutes, and the refresh button (the panel's or a card's) has it tried again after 1 minute at the soonest.
+- A rate-limited Claude sign-in was asked again at every refresh, which kept the limit up. It is now left alone for 5 minutes, with the last figures kept; and for the first minute after the Mac wakes, automatic refreshes leave Claude alone too. Your own refresh still reads.
+- When the X subscription's shared usage failed to read once, the card's figure was replaced by an empty bar. The last figure read now stays, marked as not updated this time.
 
 </details>
 
 <details>
-<summary><b>2026-10-29</b> · 0.6.0 · 2 fixed</summary>
+<summary><b>2026-11-21</b> · 0.6.4 · 2 fixed</summary>
 
 **Fixed**
 
-- With Antigravity closed, the card no longer lists a dozen internal models and repeated model names. It shows the app's own two groups, Gemini and Claude and GPT, each with its 5-hour and weekly limit, Gemini first, and the menu bar no longer leads with Claude.
-- With Antigravity closed, weekly limits are read too, so a half-spent Gemini week no longer shows as 0%. The plan chip shows the subscription, such as Google AI Pro, instead of ANTIGRAVITY.
+- With Glow turned off, the notch island's outline still flashed amber or red when a quota was nearly out. Glow off now means no coloured outline at all.
+- The menu panel's Compact density looked almost the same as Regular. Compact now puts each quota window on one line (name, bar, percentage, time to reset) and keeps only the provider's name in the card header, with the plan and account on hover over the name, so many providers fit without scrolling.
 
 </details>
 

@@ -199,6 +199,9 @@ struct ProviderCallout: View {
                     .help(phase?.snapshot?.chipLabel ?? "")
                 }
                 Spacer(minLength: Design.space2)
+                if let snapshot = phase?.snapshot {
+                    CreditExpiryBadge(snapshot: snapshot, compact: true)
+                }
                 if refreshing {
                     ProgressView()
                         .controlSize(.small)
@@ -232,11 +235,24 @@ struct ProviderCallout: View {
             if account != nil || status != nil || stale != nil {
                 HStack(spacing: Design.space2) {
                     if let account {
-                        Text(account)
-                            .font(.system(size: 10, design: .monospaced))
-                            .foregroundStyle(.white.opacity(0.40))
-                            .lineLimit(1)
-                            .truncationMode(.middle)
+                        // A Claude reading from the Claude app or a browser
+                        // says so: it can be another account than the default.
+                        // The source stays whole and the address gives way,
+                        // or one string truncated in the middle eats the dot.
+                        let source = id == .claude ? phase?.snapshot?.sourceLabel : nil
+                        HStack(spacing: 0) {
+                            Text(account)
+                                .lineLimit(1)
+                                .truncationMode(.middle)
+                            if let source {
+                                Text(" · \(source)")
+                                    .lineLimit(1)
+                                    .fixedSize()
+                                    .layoutPriority(1)
+                            }
+                        }
+                        .font(.system(size: 10, design: .monospaced))
+                        .foregroundStyle(.white.opacity(0.40))
                     }
                     Spacer(minLength: 0)
                     if let status {
@@ -262,15 +278,21 @@ struct ProviderCallout: View {
                 .font(.caption)
                 .foregroundStyle(.white.opacity(0.6))
         case let .failed(message):
-            Text(message)
-                .font(.caption)
-                .foregroundStyle(Color(hex: "FF9F0A"))
-                .fixedSize(horizontal: false, vertical: true)
+            VStack(alignment: .leading, spacing: Design.space2) {
+                Text(message)
+                    .font(.caption)
+                    .foregroundStyle(Color(hex: "FF9F0A"))
+                    .fixedSize(horizontal: false, vertical: true)
+                recovery
+            }
         case let .notice(message):
-            Label(message, systemImage: "info.circle")
-                .font(.caption)
-                .foregroundStyle(.white.opacity(0.6))
-                .fixedSize(horizontal: false, vertical: true)
+            VStack(alignment: .leading, spacing: Design.space2) {
+                Label(message, systemImage: "info.circle")
+                    .font(.caption)
+                    .foregroundStyle(.white.opacity(0.6))
+                    .fixedSize(horizontal: false, vertical: true)
+                recovery
+            }
         case let .redirected(_, message):
             Label(message, systemImage: "arrow.turn.down.right")
                 .font(.caption)
@@ -302,6 +324,32 @@ struct ProviderCallout: View {
         }
     }
 
+    /// What a reading that cannot be had still offers. The account bar and
+    /// the rest of the detail hang on a reading, so an error that told people
+    /// to press the keychain button showed no button, and a Claude sign-in
+    /// that failed left no way back to the other. Pressables, because this
+    /// card is never key.
+    @ViewBuilder
+    private var recovery: some View {
+        let keychain = store.needsKeychainAuthorization(id)
+        let signIn = id == .claude && store.claudeCardRepair == .signIn
+        if keychain || signIn {
+            HStack(spacing: Design.space2) {
+                if keychain {
+                    AllowKeychainButton(store: store, id: id)
+                }
+                if signIn {
+                    CapsuleButton(title: L10n.t("Sign in", "登录")) {
+                        store.repairClaudeSignIn(store.claudeCardService)
+                    }
+                }
+            }
+        }
+        if id == .claude {
+            ClaudeAccountBar(store: store, signIns: store.claudeSignIns)
+        }
+    }
+
     // MARK: Detail
 
     @ViewBuilder
@@ -312,7 +360,7 @@ struct ProviderCallout: View {
         }
         if let credits = snapshot.resetCredits, credits.isShown {
             ResetCreditsRow(store: store, credits: credits, accent: Color(hex: id.accentHex))
-            ResetCreditDeadlines(store: store, credits: credits, accent: Color(hex: id.accentHex))
+            ResetCreditDeadlines(store: store, provider: id, credits: credits, accent: Color(hex: id.accentHex))
         }
         // Which account the card reads — its own provider's accounts only —
         // and the others beside it, as under the panel card's arrow.

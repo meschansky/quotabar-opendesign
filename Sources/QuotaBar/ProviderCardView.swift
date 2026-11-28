@@ -13,21 +13,24 @@ struct ProviderCardView: View {
     @ObservedObject var store: UsageStore
     let id: ProviderID
     /// The static version rendered into a PNG: no hover, no caret, no buttons.
+    /// It copies the card as it stands — folded, just the card; opened, all
+    /// that is under the caret too.
     var forExport = false
 
     @State private var refreshing = false
 
     private var phase: ProviderPhase? { store.displayPhase(for: id) }
     private var snapshot: UsageSnapshot? { phase?.snapshot }
-    private var expanded: Bool { !forExport && store.isCardExpanded(id) }
+    private var expanded: Bool { store.isCardExpanded(id) }
     private var compact: Bool { store.experience.panelDensity == .compact }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: compact ? 6 : 9) {
+        VStack(alignment: .leading, spacing: compact ? 5 : 9) {
             header
             content
         }
-        .padding(compact ? 8 : 10)
+        .padding(.horizontal, compact ? 8 : 10)
+        .padding(.vertical, compact ? 6 : 10)
         .background(
             RoundedRectangle(cornerRadius: 12, style: .continuous)
                 .fill(Color.white.opacity(forExport ? 0.06 : 0.05)))
@@ -39,15 +42,18 @@ struct ProviderCardView: View {
     private var header: some View {
         VStack(alignment: .leading, spacing: 3) {
             HStack(spacing: 7) {
-                ProviderGlyph(id: id, size: 16, tint: .white)
+                ProviderGlyph(id: id, size: compact ? 13 : 16, tint: .white)
                 Text(store.displayName(for: id))
-                    .font(.system(size: 13, weight: .semibold))
+                    .font(.system(size: compact ? 12 : 13, weight: .semibold))
                     .foregroundStyle(.white)
                     .lineLimit(1)
                     .layoutPriority(1)
+                    .help(compact ? compactHeaderHelp : "")
                 // One line always: plan and edition where they fit, the
                 // plan alone where they do not.
-                if !planChips.isEmpty {
+                // Compact keeps the header to the name and its controls:
+                // the plan and the account are a hover or a caret away.
+                if !compact, !planChips.isEmpty {
                     ViewThatFits(in: .horizontal) {
                         ForEach(planChips, id: \.self) { plan in
                             Text(plan)
@@ -68,6 +74,13 @@ struct ProviderCardView: View {
                     } ?? "")
                 }
                 Spacer(minLength: 6)
+                // What runs out under the arrow shows with the card folded.
+                if !forExport, let snapshot {
+                    CreditExpiryBadge(snapshot: snapshot) {
+                        guard !expanded else { return }
+                        withAnimation(Motion.animation(Motion.spring)) { store.toggleCardExpanded(id) }
+                    }
+                }
                 if let status = store.serviceStatus[id] {
                     if status.level.isHealthy {
                         Circle()
@@ -87,7 +100,7 @@ struct ProviderCardView: View {
                     if refreshing || store.isLoading(id) {
                         ProgressView()
                             .controlSize(.mini)
-                            .frame(width: 22, height: 22)
+                            .frame(width: compact ? 18 : 22, height: compact ? 18 : 22)
                             .onChange(of: store.tick) { _, _ in refreshing = false }
                             .task {
                                 try? await Task.sleep(for: .seconds(4))
@@ -96,16 +109,17 @@ struct ProviderCardView: View {
                     } else {
                         CalloutButton(symbol: "arrow.clockwise", help: L10n.t("Refresh \(store.displayName(for: id))", "刷新 \(store.displayName(for: id))")) {
                             refreshing = true
+                            CLIRenewal.retryOnRequest()
                             store.refresh(id)
                         }
                     }
                 }
             }
-            if let account = snapshot?.account, !account.isEmpty, !store.isPrivacyMasked {
+            if !compact || forExport, let account = snapshot?.account, !account.isEmpty, !store.isPrivacyMasked {
                 if forExport && store.experience.shareMasksAccount {
                     AccountMosaic()
                 } else if id == .claude, !forExport {
-                    ClaudeAccountPicker(store: store, signIns: store.claudeSignIns, account: account)
+                    ClaudeAccountPicker(store: store, signIns: store.claudeSignIns, account: account, source: snapshot?.sourceLabel)
                 } else if id == .codex, !forExport {
                     CodexAccountPicker(store: store, accounts: store.codexAccounts, account: account)
                 } else {
@@ -117,6 +131,13 @@ struct ProviderCardView: View {
                 }
             }
         }
+    }
+
+    /// What compact leaves off the header, on hover over the name.
+    private var compactHeaderHelp: String {
+        var parts = planChips
+        if let account = snapshot?.account, !account.isEmpty, !store.isPrivacyMasked { parts.append(account) }
+        return parts.joined(separator: " · ")
     }
 
     private var planChips: [String] {
@@ -137,6 +158,12 @@ struct ProviderCardView: View {
             }
         case let .failed(message):
             failure(message)
+            // The account arrow sits on a reading's address, and a failure
+            // has none: without this, one sign-in that cannot be read is the
+            // end of the card, with the others out of reach.
+            if id == .claude, !forExport {
+                ClaudeSignInRecovery(store: store, signIns: store.claudeSignIns)
+            }
         case let .notice(message):
             Label(message, systemImage: "info.circle")
                 .font(.system(size: 11))
@@ -151,7 +178,7 @@ struct ProviderCardView: View {
                 .foregroundStyle(.white.opacity(0.6))
                 .fixedSize(horizontal: false, vertical: true)
         case let .loaded(snapshot), let .stale(snapshot, _):
-            VStack(alignment: .leading, spacing: compact ? 6 : 9) {
+            VStack(alignment: .leading, spacing: compact ? 4 : 9) {
                 if let error = phase?.errorMessage {
                     StaleReadingNote(reason: error, fetchedAt: snapshot.fetchedAt)
                 }
@@ -164,14 +191,6 @@ struct ProviderCardView: View {
                 }
                 ForEach(primary(snapshot)) { window in
                     QuotaRowView(store: store, id: id, window: window, compact: compact, allowsPick: !forExport)
-                }
-                // The copy shows the limits the card is showing: opened to
-                // its folded windows, it copies those too, and leaves the
-                // trend, the spend and the links on the card.
-                if forExport, store.isCardExpanded(id) {
-                    ForEach(rest(snapshot)) { window in
-                        QuotaRowView(store: store, id: id, window: window, compact: compact, allowsPick: false)
-                    }
                 }
                 if hasMore(snapshot) && !forExport {
                     caret
@@ -213,6 +232,7 @@ struct ProviderCardView: View {
 
     private func hasMore(_ snapshot: UsageSnapshot) -> Bool {
         !rest(snapshot).isEmpty || !credits(snapshot).isEmpty || snapshot.resetCredits?.isShown == true || id.costSource != nil
+            || store.sideBalanceRow(for: id) != nil
             || snapshot.balance.map(BalanceSheetView.hasMore) == true
             || StatusPages.page(for: id) != nil || store.dashboardURL(for: id) != nil
     }
@@ -240,7 +260,7 @@ struct ProviderCardView: View {
     private func more(_ snapshot: UsageSnapshot) -> some View {
         VStack(alignment: .leading, spacing: compact ? 6 : 9) {
             ForEach(rest(snapshot)) { window in
-                QuotaRowView(store: store, id: id, window: window, compact: compact)
+                QuotaRowView(store: store, id: id, window: window, compact: compact, allowsPick: !forExport)
             }
             if let credits = snapshot.resetCredits, credits.isShown {
                 HStack(spacing: 6) {
@@ -264,16 +284,19 @@ struct ProviderCardView: View {
                 }
                 .contentShape(Rectangle())
                 .help(store.resetCreditHelp(credits))
-                ResetCreditDeadlines(store: store, credits: credits, accent: Color(hex: id.accentHex))
+                ResetCreditDeadlines(store: store, provider: id, credits: credits, accent: Color(hex: id.accentHex))
             }
             ForEach(credits(snapshot)) { window in
                 BalanceCreditRow(store: store, window: window, accent: Color(hex: id.accentHex))
             }
+            if let row = store.sideBalanceRow(for: id) {
+                BalanceCreditRow(store: store, window: row, accent: Color(hex: id.accentHex))
+            }
             if id == .codex {
-                CodexAccountsSection(store: store, accounts: store.codexAccounts, compact: compact)
+                CodexAccountsSection(store: store, accounts: store.codexAccounts, compact: compact, forExport: forExport)
             }
             if id == .claude {
-                ClaudeSignInsSection(store: store, signIns: store.claudeSignIns, compact: compact)
+                ClaudeSignInsSection(store: store, signIns: store.claudeSignIns, compact: compact, forExport: forExport)
             }
             if let source = id.costSource {
                 trend(source)
@@ -331,11 +354,14 @@ struct ProviderCardView: View {
 
     private func links(_ snapshot: UsageSnapshot) -> some View {
         HStack(spacing: 8) {
-            if let page = StatusPages.page(for: id) {
-                linkButton(L10n.t("Status", "状态页"), "waveform.path.ecg", page)
-            }
-            if let console = store.dashboardURL(for: id) {
-                linkButton(L10n.t("Console", "控制台"), "arrow.up.right", console)
+            // Buttons to nowhere in a picture: only the age stays.
+            if !forExport {
+                if let page = StatusPages.page(for: id) {
+                    linkButton(L10n.t("Status", "状态页"), "waveform.path.ecg", page)
+                }
+                if let console = store.dashboardURL(for: id) {
+                    linkButton(L10n.t("Console", "控制台"), "arrow.up.right", console)
+                }
             }
             Spacer()
             Text(L10n.t("Updated \(QuotaFormat.age(of: snapshot.fetchedAt))", "更新于 \(QuotaFormat.age(of: snapshot.fetchedAt))"))
@@ -365,14 +391,7 @@ struct ProviderCardView: View {
                 .foregroundStyle(Palette.amber)
                 .fixedSize(horizontal: false, vertical: true)
             if store.needsKeychainAuthorization(id), !forExport {
-                Pressable(action: { store.authorizeKeychain(id) }) {
-                    Text(L10n.t("Allow keychain access", "授权钥匙串访问"))
-                        .font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(.black)
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 5)
-                        .background(Capsule().fill(Color.white))
-                }
+                AllowKeychainButton(store: store, id: id)
             }
         }
     }

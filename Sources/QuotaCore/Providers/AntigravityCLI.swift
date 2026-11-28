@@ -12,8 +12,20 @@ enum AntigravityCLI {
     static let maxAge: TimeInterval = 300
 
     static func executable() -> String? {
-        ToolRunner.locate("agy")
+        ToolRunner.locate("agy") ?? geminiBundled()
     }
+
+    /// The `agy` Gemini.app ships (issue #11, CodexBar #5113): the same
+    /// CLI, `-p /usage` and all, for when none is on the PATH.
+    static func geminiBundled(paths: [String] = AntigravityLocal.geminiAppPaths) -> String? {
+        paths.lazy.map { URL(fileURLWithPath: $0).appendingPathComponent("Contents/Helpers/agy").path }
+            .first { FileManager.default.isExecutableFile(atPath: $0) }
+    }
+
+    /// agy checks for a new version whenever it starts and installs one if
+    /// there is, a download of gigabytes behind a quota read nobody asked to
+    /// update anything. It takes only "true" here — "1" is ignored.
+    static let environment = ["AGY_CLI_DISABLE_AUTO_UPDATE": "true"]
 
     private static let cache = Cache()
 
@@ -27,7 +39,8 @@ enum AntigravityCLI {
                 .appendingPathComponent("QuotaBar-agy-\(UUID().uuidString)", isDirectory: true)
             try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
             defer { try? FileManager.default.removeItem(at: folder) }
-            guard let result = ToolRunner.run(agy, ["-p", "/usage", "--output-format", "json"], timeout: 90, in: folder),
+            guard let result = ToolRunner.run(
+                agy, ["-p", "/usage", "--output-format", "json"], timeout: 90, in: folder, environment: environment),
                   result.status == 0
             else { return nil }
             return try? parseReport(result.output)

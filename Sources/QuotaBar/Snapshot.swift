@@ -414,7 +414,64 @@ enum Snapshot {
     /// height when the plan reports few windows.
     /// Codex and Claude as they read in October 2026: Codex credits and a
     /// reset, Claude a Full reset and a Cloud session credit.
-    private static func givenCreditsStore(withClaudeSignIns: Bool = false) -> UsageStore {
+    /// The default Claude Code sign-in is signed out, so the card reads the
+    /// Claude app's, whose keychain key is still to be allowed; a second
+    /// sign-in sits beside it, and a third that has run out.
+    private static func claudeWebAuthorizationStore() -> UsageStore {
+        let hint = ProviderError.needsAuthorization(hint: ClaudeWebSession.authorizationHint).errorDescription ?? ""
+        let store = UsageStore.preview(
+            enabled: [.claude],
+            states: [.claude: .failed(hint)],
+            claudeCredential: .signedOut,
+            claudeWebNeedsAuthorization: true)
+        store.claudeSignIns.seedForPreview(
+            card: ClaudeProvider.Identity(email: "you@example.com", accountID: "you", organizationID: "org-you"),
+            others: [
+                claudeSignInPreview("Claude Code-credentials-9f8e7d6c", email: "side@example.com", account: "side", state: .ready),
+                claudeSignInPreview("Claude Code-credentials-1a2b3c4d", email: "you@example.com", account: "you", state: .expired),
+            ],
+            cardState: .signedOut)
+        return store
+    }
+
+    /// The Claude app's sign-in answering while Claude Code is signed out: the
+    /// address says where it came from, and the menu says what the default
+    /// sign-in is doing.
+    private static func claudeWebSourceStore() -> UsageStore {
+        let snapshot = UsageSnapshot(
+            planName: "Pro", account: "app-user@example.com",
+            windows: [UsageWindow(title: WindowTitle.forSeconds(18_000), usedPercent: 31,
+                                  resetsAt: Date().addingTimeInterval(7_000), windowSeconds: 18_000)],
+            source: L10n.t("Claude app", "Claude 桌面应用"))
+        let store = UsageStore.preview(enabled: [.claude], states: [.claude: .loaded(snapshot)], claudeCredential: .signedOut)
+        store.claudeSignIns.seedForPreview(
+            card: ClaudeProvider.Identity(email: "you@example.com", accountID: "you", organizationID: "org-you"),
+            others: [claudeSignInPreview("Claude Code-credentials-9f8e7d6c", email: "side@example.com", account: "side", state: .ready)],
+            cardState: .signedOut)
+        // The status badge shares the line with the address and the source,
+        // which is what makes it tight enough to truncate.
+        store.serviceStatus[.claude] = ServiceStatus(
+            level: .operational,
+            description: "",
+            pageURL: URL(string: "https://status.anthropic.com")!,
+            checkedAt: Date())
+        return store
+    }
+
+    private static func claudeSignInPreview(
+        _ service: String, email: String, account: String, state: ClaudeSignIns.State) -> ClaudeSignIns.Reading
+    {
+        var reading = ClaudeSignIns.Reading(
+            id: service,
+            identity: ClaudeProvider.Identity(email: email, accountID: account, organizationID: "org-\(account)"),
+            plan: "Pro")
+        reading.state = state
+        return reading
+    }
+
+    /// `expiring`: the same accounts a day from their deadlines — a Codex
+    /// reset and a Claude reset in 21 hours, Codex's credits in 47 minutes.
+    private static func givenCreditsStore(withClaudeSignIns: Bool = false, expiring: Bool = false) -> UsageStore {
         let codexJSON = """
         {"email":"you@example.com","plan_type":"pro",
          "rate_limit":{"allowed":true,"limit_reached":false,
@@ -441,6 +498,18 @@ enum Snapshot {
         claude.resetCredits = ResetCredits(available: 1, applicable: 0, totalEarned: 1, credits: [
             ResetCredit(id: "launch", title: "Full reset", expiresAt: Date().addingTimeInterval(21 * 86_400)),
         ])
+        if expiring {
+            codex.resetCredits = ResetCredits(available: 3, applicable: 0, totalEarned: 3, credits: [
+                ResetCredit(id: "soon", title: "Full reset", expiresAt: Date().addingTimeInterval(21 * 3600 + 600)),
+                ResetCredit(id: "later", title: "Full reset", expiresAt: Date().addingTimeInterval(18 * 86_400 + 60)),
+                ResetCredit(id: "last", title: "Full reset", expiresAt: Date().addingTimeInterval(25 * 86_400 + 60)),
+            ])
+            if let index = codex.windows.firstIndex(where: { $0.credit != nil }) {
+                codex.windows[index].credit?.caption = L10n.t("Given 62,500 credits", "赠送 62,500 点")
+                codex.windows[index].credit?.expiresAt = Date().addingTimeInterval(47 * 60 + 30)
+            }
+            claude.resetCredits?.credits = [ResetCredit(id: "launch", title: "Full reset", expiresAt: Date().addingTimeInterval(21 * 3600 + 600))]
+        }
         let store = UsageStore.preview(enabled: [.codex, .claude], states: [.codex: .loaded(codex), .claude: .loaded(claude)])
         if withClaudeSignIns { seedClaudeSignIns(store) }
         return store
@@ -546,6 +615,27 @@ enum Snapshot {
                         backing: Color(white: 0.06))
                 }
             }
+            // The same a day from their deadlines: the badge with the card
+            // folded, the marked rows opened.
+            for expanded in [false, true] {
+                for id in [ProviderID.codex, .claude] {
+                    let store = givenCreditsStore(expiring: true)
+                    store.experience.expandedCards = expanded ? [id.rawValue] : []
+                    render(
+                        ProviderCardView(store: store, id: id)
+                            .frame(width: 340)
+                            .padding(12)
+                            .background(Color(white: 0.06))
+                            .environment(\.colorScheme, .dark),
+                        to: url, name: "panel-card-expiring-\(id.rawValue)-\(expanded ? "open" : "folded")-\(suffix)",
+                        backing: Color(white: 0.06))
+                }
+            }
+            render(
+                ProviderCallout(store: givenCreditsStore(expiring: true), id: .codex, detail: true)
+                    .padding(20)
+                    .environment(\.colorScheme, .dark),
+                to: url, name: "dock-card-expiring-codex-\(suffix)", backing: Color(hex: "3A4A5A"))
             // Claude Code's other config dirs' sign-ins under the arrow (#8).
             let organizations = givenCreditsStore(withClaudeSignIns: true)
             organizations.experience.expandedCards = [ProviderID.claude.rawValue]
@@ -557,6 +647,24 @@ enum Snapshot {
                     .environment(\.colorScheme, .dark),
                 to: url, name: "panel-card-claude-organizations-\(suffix)",
                 backing: Color(white: 0.06))
+            // The same cards copied as an image: folded, the card alone;
+            // opened, all that is under the arrow too, addresses left out.
+            let copied: [(String, () -> UsageStore)] = [
+                ("accounts", { makeStore(selected: nil) }),
+                ("given", { givenCreditsStore(withClaudeSignIns: true) }),
+            ]
+            for expanded in [false, true] {
+                for id in [ProviderID.codex, .claude] {
+                    for (kind, make) in copied {
+                        let store = make()
+                        store.experience.expandedCards = expanded ? [id.rawValue] : []
+                        render(
+                            ShareableCard(store: store) { ProviderCardView(store: store, id: id, forExport: true) },
+                            to: url, name: "copy-card-\(kind)-\(id.rawValue)-\(expanded ? "open" : "folded")-\(suffix)",
+                            backing: .black)
+                    }
+                }
+            }
             // The dock's full card with profiles to switch between (#8). Set
             // on the store directly: `updateExperience` would save them.
             let profiled = givenCreditsStore(withClaudeSignIns: true)
@@ -570,6 +678,31 @@ enum Snapshot {
                 .padding(20)
                 .environment(\.colorScheme, .dark)
             render(callout, to: url, name: "dock-callout-not-updating-\(suffix)", backing: Color(hex: "3A4A5A"))
+            // Claude Code signed out, the Claude app's sign-in waiting on its
+            // keychain key: the error names a button, and the other sign-in
+            // is one press away, on the dock's card and the panel's.
+            render(
+                ProviderCallout(store: claudeWebAuthorizationStore(), id: .claude)
+                    .padding(20)
+                    .environment(\.colorScheme, .dark),
+                to: url, name: "dock-callout-claude-web-authorization-\(suffix)", backing: Color(hex: "3A4A5A"))
+            render(
+                ProviderCardView(store: claudeWebAuthorizationStore(), id: .claude)
+                    .frame(width: 340)
+                    .padding(12)
+                    .background(Color(white: 0.06))
+                    .environment(\.colorScheme, .dark),
+                to: url, name: "panel-card-claude-web-authorization-\(suffix)", backing: Color(white: 0.06))
+            render(
+                ProviderCallout(store: claudeWebSourceStore(), id: .claude)
+                    .padding(20)
+                    .environment(\.colorScheme, .dark),
+                to: url, name: "dock-callout-claude-web-source-\(suffix)", backing: Color(hex: "3A4A5A"))
+            render(
+                ProviderCallout(store: claudeWebSourceStore(), id: .claude, detail: true)
+                    .padding(20)
+                    .environment(\.colorScheme, .dark),
+                to: url, name: "dock-callout-claude-web-source-detail-\(suffix)", backing: Color(hex: "3A4A5A"))
             // Two windows on the front and a month of bars on the back: the
             // card must be no taller than the two rows need.
             render(
@@ -995,9 +1128,19 @@ enum Snapshot {
             try? json.write(to: url.appendingPathComponent("verification.json"))
         }
         render(VStack(alignment: .leading, spacing: 14) {
-            Text("独立验证样本 · 合并后只显示一份共享额度和余额").font(.system(size: 12)).foregroundStyle(.white)
+            Text("独立验证样本 · 合并后只显示一份共享额度").font(.system(size: 12)).foregroundStyle(.white)
             ProviderCallout(store: shared, id: .grok, detail: true)
         }.padding(20).environment(\.colorScheme, .dark), to: url, name: "xsubscription-shared", backing: Color(hex: "303840"))
+        // The panel's card opened: the API balance is a row under the arrow.
+        shared.experience.expandedCards = [ProviderID.grok.rawValue]
+        render(
+            ProviderCardView(store: shared, id: .grok)
+                .frame(width: 340)
+                .padding(12)
+                .background(Color(white: 0.06))
+                .environment(\.colorScheme, .dark),
+            to: url, name: "xsubscription-panel-expanded", backing: Color(white: 0.06))
+        shared.experience.expandedCards = []
         var oldCursor = cursor
         oldCursor.xSubscription = nil
         oldCursor.planName = "Pro Plus"
@@ -1063,6 +1206,15 @@ enum Snapshot {
                 MenuPanelView(store: makeStore(selected: nil), scrollable: false),
                 to: base,
                 name: "panel-\(language == .en ? "en" : "zh")",
+                dark: true)
+            // Compact density: one line a window, so it has to come out
+            // visibly shorter than the regular panel.
+            let compact = makeStore(selected: nil)
+            compact.experience.panelDensity = .compact
+            write(
+                MenuPanelView(store: compact, scrollable: false),
+                to: base,
+                name: "panel-compact-\(language == .en ? "en" : "zh")",
                 dark: true)
         }
         L10n.override = ConfigStore.shared.language

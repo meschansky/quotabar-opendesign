@@ -98,12 +98,31 @@ public extension UsageSnapshot {
     /// (the provider dropped the rest, or renamed them), it is shown whole,
     /// since a card with nothing on it looks broken.
     func hiding(_ hidden: [String]?) -> UsageSnapshot {
-        guard let hidden, !hidden.isEmpty else { return self }
-        let kept = windows.filter { !hidden.contains($0.id) }
-        guard !kept.isEmpty, kept.count != windows.count else { return self }
+        let hidden = hidden ?? []
         var copy = self
-        copy.windows = kept
+        let kept = windows.filter { !hidden.contains($0.id) }
+        if !kept.isEmpty, kept.count != windows.count { copy.windows = kept }
+        if hasBalanceBesideLimits { copy.balance = nil }
         return copy
+    }
+
+    /// A balance held beside limits of the plan's own — the X API credit of
+    /// an X subscription. The card is about the limits, so the balance is
+    /// not drawn over them: the dock's card leaves it out, and the panel's
+    /// lists it under the arrow with the other credits (`sideBalanceRow`).
+    /// A prepaid account's balance is all its card has, and always shows.
+    var hasBalanceBesideLimits: Bool {
+        guard let balance else { return false }
+        return windows.contains { !balance.representedWindowIDs.contains($0.id) }
+    }
+
+    /// That balance as a row for under the panel card's arrow.
+    var sideBalanceRow: UsageWindow? {
+        guard hasBalanceBesideLimits, let balance, !balance.balances.isEmpty else { return nil }
+        var row = UsageWindow(title: L10n.t("API balance", "API 余额"))
+        row.credit = CreditAmount(amount: balance.balanceLine)
+        row.extra = true
+        return row
     }
 }
 

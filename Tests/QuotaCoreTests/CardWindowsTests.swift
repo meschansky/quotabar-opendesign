@@ -136,6 +136,31 @@ final class CardWindowsTests: XCTestCase {
         let snapshot = UsageSnapshot(planName: nil, account: nil, windows: [window("Week", 604_800)])
         XCTAssertEqual(ids(snapshot.hiding(["Week"]).windows), ["Week"])
     }
+
+    /// An X subscription's API credit beside its weekly limit: the card is
+    /// the bar alone, and the balance is a row for under the panel's arrow.
+    /// A prepaid account always keeps its balance.
+    func testTheBalanceBesideLimitsIsARowUnderTheArrowNotOnTheCard() {
+        let week = window("Week", 604_800, used: 9)
+        let sheet = BalanceSheet(balances: [AccountBalance(currency: "USD", total: 12.5, paid: 12.5)])
+        var snapshot = UsageSnapshot(planName: "Premium", account: nil, windows: [week])
+        snapshot.balance = sheet
+        XCTAssertTrue(snapshot.hasBalanceBesideLimits)
+        for hidden in [nil, [], ["quotabar.balance"]] as [[String]?] {
+            let shown = snapshot.hiding(hidden)
+            XCTAssertNil(shown.balance)
+            XCTAssertEqual(ids(shown.windows), ["Week"])
+        }
+        XCTAssertEqual(snapshot.sideBalanceRow?.credit?.amount, sheet.balanceLine)
+        XCTAssertNil(snapshot.sideBalanceRow?.usedPercent)
+
+        let figure = UsageWindow(title: "Balance", detail: "Balance $5.00")
+        var prepaid = UsageSnapshot(planName: nil, account: nil, windows: [figure])
+        prepaid.balance = BalanceSheet(balances: sheet.balances, representedWindowIDs: [figure.id])
+        XCTAssertFalse(prepaid.hasBalanceBesideLimits)
+        XCTAssertNotNil(prepaid.hiding(nil).balance)
+        XCTAssertNil(prepaid.sideBalanceRow)
+    }
 }
 
 final class WindowRenameTests: XCTestCase {

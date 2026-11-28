@@ -22,12 +22,16 @@ public struct CodexProvider: QuotaProvider {
         guard let auth = LocalCredentials.codexAuth() else {
             throw ProviderError.notConfigured(hint: ProviderID.codex.setupHint)
         }
-        return try await Self.usage(accessToken: auth.accessToken, accountID: auth.accountId)
+        return try await Self.usage(
+            accessToken: auth.accessToken, accountID: auth.accountId,
+            apiKeys: CodexAPICredits.keys(saved: config.openAIKey))
     }
 
     /// One account's limits, read with that account's own token: the one the
     /// CLI is signed in as, or one QuotaBar keeps (`CodexAccountVault`).
-    public static func usage(accessToken: String, accountID: String?) async throws -> UsageSnapshot {
+    /// `apiKeys`: OpenAI API keys that read what is left of the plan's API
+    /// credit, for the CLI's own account only.
+    public static func usage(accessToken: String, accountID: String?, apiKeys: [CodexAPICredits.APIKey] = []) async throws -> UsageSnapshot {
         let auth = LocalCredentials.CodexAuth(accessToken: accessToken, accountId: accountID)
         var headers = [
             "Authorization": "Bearer \(auth.accessToken)",
@@ -37,6 +41,9 @@ public struct CodexProvider: QuotaProvider {
         if let accountId = auth.accountId {
             headers["ChatGPT-Account-Id"] = accountId
         }
+        // The plan's API credit, beside the reading and in parallel with it.
+        let sent = headers
+        async let apiCredit = apiCreditWindow(account: auth.accountId, headers: sent, keys: apiKeys)
         let url = URL(string: "https://chatgpt.com/backend-api/wham/usage")!
         let response = try await HTTP.get(url, headers: headers).requireOK()
         var snapshot = try parse(response.data, fallbackAccount: auth.accountId)
@@ -77,7 +84,13 @@ public struct CodexProvider: QuotaProvider {
             }
             if let grants { apply(grants, to: &snapshot.windows[index]) }
         }
+        if let window = await apiCredit { snapshot.windows.append(window) }
         return snapshot
+    }
+
+    private static func apiCreditWindow(account: String?, headers: [String: String], keys: [CodexAPICredits.APIKey]) async -> UsageWindow? {
+        guard let account else { return nil }
+        return await CodexAPICredits.window(account: account, headers: headers, keys: keys)
     }
 
     static let creditGrants = CreditGrantCache()
@@ -149,6 +162,7 @@ public struct CodexProvider: QuotaProvider {
     static func apply(_ grants: [CreditGrant], to window: inout UsageWindow) {
         guard var credit = window.credit, !grants.isEmpty else { return }
         credit.expiresAt = grants.first?.expiresAt
+        credit.expiring = nil
         let given = grants.filter(\.isGiven).compactMap(\.granted).reduce(0, +)
         if given > 0, credit.caption?.hasPrefix(L10n.t("Overage", "已达")) != true {
             let count = QuotaFormat.grouped(given)
@@ -161,6 +175,7 @@ public struct CodexProvider: QuotaProvider {
                 "\(QuotaFormat.grouped(left)) of them run out first.",
                 "其中 \(QuotaFormat.grouped(left)) 点最先到期。")
             window.note = [window.note, note].compactMap { $0 }.joined(separator: " ")
+            credit.expiring = L10n.t("\(QuotaFormat.grouped(left)) credits", "\(QuotaFormat.grouped(left)) 点")
         }
         window.credit = credit
     }
@@ -539,12 +554,31 @@ public struct ClaudeProvider: QuotaProvider {
         }
     }
 
+    /// The card reads a web sign-in whose keychain key is waiting on the
+    /// owner's say-so: what the "Allow keychain access" button is shown for
+    /// when Claude Code's own item is not the one asking (it is signed out, so
+    /// the Claude app's or a browser's answers instead).
+    public static func webNeedsAuthorization(config: ConfigStore) -> Bool {
+        config.experience.claudeItem == LocalCredentials.claudeService
+            && usesWeb(config)
+            && ClaudeWebSession.needsAuthorization()
+    }
+
     public func fetch(config: ConfigStore) async throws -> UsageSnapshot {
         // A profile (#8) reading another config dir's sign-in.
         let service = config.experience.claudeItem
         if service != LocalCredentials.claudeService {
             return try await Self.fetchSignIn(service: service)
         }
+        // The plan's API credit is the browser's Console sign-in's to read,
+        // so only the card's own sign-in shows it, not another profile's.
+        async let console = ClaudeConsoleCredits.windows()
+        var snapshot = try await fetchOwn(config: config)
+        snapshot.windows.append(contentsOf: await console)
+        return snapshot
+    }
+
+    private func fetchOwn(config: ConfigStore) async throws -> UsageSnapshot {
         if Self.usesWeb(config) { return try await ClaudeWebSession.fetch() }
         // Run out after eight hours away from Claude Code: have it renew.
         var renewal: ClaudeCodeRenewal.Outcome?
@@ -607,8 +641,8 @@ public struct ClaudeProvider: QuotaProvider {
                 "Claude Code 的登录已过期，QuotaBar 找不到 `claude` 来让它续期。运行一次 Claude Code 即可。")
         case .failed?, .coolingDown?:
             return L10n.t(
-                "Claude Code's sign-in has run out and did not renew when QuotaBar asked; QuotaBar asks again within half an hour. Running Claude Code once renews it too.",
-                "Claude Code 的登录已过期，QuotaBar 让它续期没有成功，半小时内会再试；运行一次 Claude Code 也能续期。")
+                "Claude Code's sign-in has run out and did not renew when QuotaBar asked; QuotaBar asks again within a few minutes. Running Claude Code once renews it too.",
+                "Claude Code 的登录已过期，QuotaBar 让它续期没有成功，几分钟内会再试；运行一次 Claude Code 也能续期。")
         default:
             return L10n.t(
                 "Claude Code's sign-in has run out. Running Claude Code once renews it; there is no need to sign in again.",
@@ -629,7 +663,15 @@ public struct ClaudeProvider: QuotaProvider {
     static func usage(token: String, plan: String?) async throws -> UsageSnapshot {
         let headers = headers(token: token)
         let url = URL(string: "https://api.anthropic.com/api/oauth/usage")!
-        let response = try await HTTP.get(url, headers: headers).requireOK()
+        // Told to slow down: asking again at every refresh keeps the limit
+        // up, so the sign-in is left alone for a while.
+        if rateLimits.holding(token) { throw ProviderError.rateLimited }
+        let answer = try await HTTP.get(url, headers: headers)
+        if answer.status == 429 || isRateLimitBody(answer.data) {
+            rateLimits.note(token)
+            throw ProviderError.rateLimited
+        }
+        let response = try answer.requireOK()
         var snapshot = try parse(response.data)
         // The usage endpoint does not name the plan; Claude Code's item does.
         if snapshot.planName == nil { snapshot.planName = plan }
@@ -638,6 +680,40 @@ public struct ClaudeProvider: QuotaProvider {
         snapshot.account = await profile(token: token)?.email
         snapshot.resetCredits = await resetCredits(headers: headers, token: token, windows: snapshot.windows)
         return snapshot
+    }
+
+    // MARK: Rate limit
+
+    static let rateLimits = RateLimitHold()
+
+    /// A sign-in the usage endpoint refused for the rate, by token, and
+    /// until when it is not asked again: five minutes. The limit is the
+    /// account's, shared with every Claude Code session on it, and each
+    /// request made while it holds renews it.
+    final class RateLimitHold: @unchecked Sendable {
+        static let seconds: TimeInterval = 5 * 60
+        private let lock = NSLock()
+        private var until: [String: Date] = [:]
+
+        func holding(_ token: String, now: Date = .now) -> Bool {
+            lock.withLock { (until[token] ?? .distantPast) > now }
+        }
+
+        func note(_ token: String, now: Date = .now) {
+            lock.withLock {
+                until = until.filter { $0.value > now }
+                until[token] = now.addingTimeInterval(Self.seconds)
+            }
+        }
+    }
+
+    /// `{"type":"error","error":{"type":"rate_limit_error",…}}`, which has
+    /// come with a 200 as well as a 429.
+    static func isRateLimitBody(_ data: Data) -> Bool {
+        guard let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let error = root["error"] as? [String: Any]
+        else { return false }
+        return error["type"] as? String == "rate_limit_error"
     }
 
     // MARK: Limit resets

@@ -25,17 +25,31 @@ final class UsageStore: ObservableObject {
     /// What the last quiet look at Qoder's sign-in found. Its tokens are
     /// sealed with a key in Qoder's own keychain item, which macOS asks about.
     @Published private(set) var qoderCredential: QoderApp.SessionState?
+    /// What the last quiet look at Cursor.app's sign-in found. From Cursor
+    /// 3.27 its token is sealed with a key in Cursor's own keychain item.
+    @Published private(set) var cursorCredential: LocalCredentials.CursorSessionState?
     /// Another config dir's Claude Code sign-in (#8) the quiet reads could
     /// not open; the same button asks for it.
     @Published private(set) var claudeOthersNeedAuthorization = false
+    /// Claude Code is signed out, so the card reads the Claude app's or a
+    /// browser's claude.ai sign-in, and the key that opens it is outstanding.
+    /// Not Claude Code's item at all, which is why `claudeNeedsAuthorization`
+    /// stays false while the card tells the owner to press the button.
+    @Published private(set) var claudeWebNeedsAuthorization = false
+    /// The browser's platform.claude.com sign-in, for the plan's API credit,
+    /// is sealed with a key not read yet. Optional, so only Settings asks.
+    @Published private(set) var claudeConsoleNeedsAuthorization = false
+    /// The browsers signed in to platform.claude.com.
+    @Published private(set) var claudeConsoleSources: [String] = []
 
     /// The keychain button is due for this provider: Claude Code's item, or
     /// the key to Grok Bot's sign-in.
     func needsKeychainAuthorization(_ id: ProviderID) -> Bool {
         switch id {
-        case .claude: claudeNeedsAuthorization || claudeOthersNeedAuthorization
+        case .claude: claudeNeedsAuthorization || claudeOthersNeedAuthorization || claudeWebNeedsAuthorization
         case .grok: grokBotCredential == .needsAuthorization
         case .qoder: qoderCredential == .needsAuthorization
+        case .cursor: cursorCredential == .needsAuthorization && config.credential(for: .cursor) == nil
         default: false
         }
     }
@@ -157,6 +171,9 @@ final class UsageStore: ObservableObject {
     /// Windows that reset a moment ago, by `ResetEvent.id`, and until when
     /// their rows say so.
     @Published var recentResets: [String: Date] = [:]
+    /// The period each window's last announced reset began, so a reset read
+    /// twice is told once (`ResetDetector.unannounced`).
+    var announcedResets: [String: Date] = [:]
     /// The read queued for just after the next window resets.
     var resetCheckTask: Task<Void, Never>?
     /// Extra reads spent on a reset the provider has not rolled over yet.
@@ -174,6 +191,10 @@ final class UsageStore: ObservableObject {
     let codexAccounts = CodexAccountsModel()
     let claudeSignIns = ClaudeSignInsModel()
     @Published var claudeLoginsPending: Set<String> = []
+    /// What the last add or repair of a Claude sign-in has to tell the owner,
+    /// kept on the settings row until the next one: a login finishes minutes
+    /// after the press, in a browser, when the pill that flashes is long gone.
+    @Published var claudeAccountNote: String?
     var claudeLoginTasks: [String: Task<Void, Never>] = [:]
     /// What the last Codex account switch or save said, for Settings.
     @Published var codexSwitchNotice: String?
@@ -208,10 +229,12 @@ final class UsageStore: ObservableObject {
         cost: CostSummary = .empty,
         ledger: UsageLedger = .empty,
         history: [ProviderID: [Double]] = [:],
-        claudeCredential: LocalCredentials.ClaudeCredentialState? = nil) -> UsageStore
+        claudeCredential: LocalCredentials.ClaudeCredentialState? = nil,
+        claudeWebNeedsAuthorization: Bool = false) -> UsageStore
     {
         let store = UsageStore(inert: true)
         store.claudeCredential = claudeCredential
+        store.claudeWebNeedsAuthorization = claudeWebNeedsAuthorization
         store.enabled = enabled
         store.reported = states.compactMapValues(\.snapshot)
         store.states = states
@@ -411,8 +434,18 @@ final class UsageStore: ObservableObject {
     // MARK: Refreshing
 
     func refreshAll() {
-        refresh(enabled.filter { !isLoading($0) })
+        refresh(enabled.filter { !isLoading($0) && !(holdsClaudeAfterWake && $0 == .claude) })
         refreshCost()
+    }
+
+    /// A minute after the Mac wakes, Claude is left alone by the automatic
+    /// refreshes: every Claude Code session asleep with it reconnects in
+    /// that minute, and the usage endpoint's rate limit is the account's.
+    /// The owner's own refresh still reads.
+    static let wakeGrace: TimeInterval = 60
+
+    private var holdsClaudeAfterWake: Bool {
+        wokeAt.map { Date().timeIntervalSince($0) < Self.wakeGrace } ?? false
     }
 
     func refresh(_ id: ProviderID) {
@@ -471,6 +504,7 @@ final class UsageStore: ObservableObject {
         let started = Date()
         config.invalidateCredentialCache()
         LocalCredentials.invalidateClaudeToken()
+        CLIRenewal.retryOnRequest()
         startAutoRefresh()
         Task {
             async let providers: Void = refreshNow(enabled)
@@ -619,7 +653,7 @@ final class UsageStore: ObservableObject {
             let previousVisible = snapshot.xSubscription != nil ? displayPhase(for: id)?.snapshot : states[id]?.snapshot
             reported[id] = snapshot
             if Self.profileProviders.contains(id) { accountReadings[profileAccountKey(id)] = snapshot }
-            noteResetCredits(id, previous: previousReading, current: snapshot.resetCredits)
+            noteResetCredits(id, previous: previousReading, current: snapshot)
             if snapshot.balance != nil || previousReading?.balance != nil { evaluateBalanceNotices() }
             let visible = shown(snapshot, for: id)
             states[id] = .loaded(visible)
@@ -703,7 +737,7 @@ final class UsageStore: ObservableObject {
     /// Re-evaluates which providers have usable credentials.
     func refreshConfigured() {
         Task { [config] in
-            let (ready, local, sources, claude, claudeOthers, grokBot, qoder) = await Task.detached(priority: .utility) {
+            let (ready, local, sources, claude, claudeOthers, claudeWeb, console, grokBot, qoder, cursor) = await Task.detached(priority: .utility) {
                 let ready = Set(ProviderID.allCases.filter {
                     ProviderRegistry.make($0).isConfigured(config: config)
                 })
@@ -717,17 +751,24 @@ final class UsageStore: ObservableObject {
                 // Non-interactive, like every keychain read off a timer.
                 let claude = LocalCredentials.claudeCredentialState()
                 let claudeOthers = LocalCredentials.claudeExtrasNeedAuthorization()
+                let claudeWeb = ClaudeProvider.webNeedsAuthorization(config: config)
+                let console = (names: ClaudeConsoleCredits.detectedNames, sealed: ClaudeConsoleCredits.needsAuthorization())
                 let grokBot = GrokBot.sessionState()
                 let qoder = QoderApp.sessionState()
-                return (ready, local, sources, claude, claudeOthers, grokBot, qoder)
+                let cursor = LocalCredentials.cursorSessionState()
+                return (ready, local, sources, claude, claudeOthers, claudeWeb, console, grokBot, qoder, cursor)
             }.value
             self.configured = ready
             self.signedInLocally = local
             if self.sourceInfo != sources { self.sourceInfo = sources }
             self.claudeCredential = claude
             self.claudeOthersNeedAuthorization = claudeOthers
+            self.claudeWebNeedsAuthorization = claudeWeb
+            if self.claudeConsoleSources != console.names { self.claudeConsoleSources = console.names }
+            self.claudeConsoleNeedsAuthorization = console.sealed
             self.grokBotCredential = grokBot
             self.qoderCredential = qoder
+            self.cursorCredential = cursor
         }
     }
 
@@ -744,6 +785,16 @@ final class UsageStore: ObservableObject {
 
     /// Raises the keychain dialog for Claude Code's item — the only place the
     /// app ever does — then reads again. Wire it to a button, nothing else.
+    /// The keychain dialog for the browser's Console sign-in, then a fresh
+    /// Claude reading to show the credit.
+    func authorizeClaudeConsole() {
+        Task {
+            _ = await Task.detached(priority: .userInitiated) { ClaudeConsoleCredits.authorize() }.value
+            refresh(.claude)
+            refreshConfigured()
+        }
+    }
+
     func authorizeClaude() {
         Task {
             _ = await LocalCredentials.authorizeClaudeAccessAsync()
@@ -791,6 +842,14 @@ final class UsageStore: ObservableObject {
             Task {
                 _ = await QoderApp.authorizeAsync()
                 refresh(.qoder)
+                refreshConfigured()
+            }
+        case .cursor:
+            Task {
+                _ = await LocalCredentials.authorizeCursorAsync()
+                // Grok Bot reads Cursor.app's session too when it is the
+                // same account.
+                refresh([.cursor, .grok])
                 refreshConfigured()
             }
         default:
@@ -1343,14 +1402,20 @@ final class UsageStore: ObservableObject {
     }
 
     /// Refresh shortly after wake and when the network recovers, mirroring
-    /// codex-island's resilience without probing into the post-wake burst.
+    /// codex-island's resilience without probing into the post-wake burst:
+    /// Claude waits out `wakeGrace`.
+    private var wokeAt: Date?
+
     private func startSystemObservers() {
         let center = NSWorkspace.shared.notificationCenter
         systemObservers.append(center.addObserver(
             forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [weak self] _ in
             Task { @MainActor [weak self] in
+                self?.wokeAt = Date()
                 try? await Task.sleep(for: .seconds(5))
                 self?.refreshAll()
+                try? await Task.sleep(for: .seconds(Self.wakeGrace - 4))
+                self?.refresh(.claude)
             }
         })
         let monitor = NWPathMonitor()

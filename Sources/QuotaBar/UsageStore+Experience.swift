@@ -68,6 +68,12 @@ extension UsageStore {
         }
     }
 
+    /// Whether an address is left off what is drawn: always in privacy mode,
+    /// and in a copied image when Settings → General says so.
+    func hidesAccount(forExport: Bool) -> Bool {
+        isPrivacyMasked || (forExport && experience.shareMasksAccount)
+    }
+
     // MARK: Figures
 
     /// A token count in the chosen counting.
@@ -252,6 +258,13 @@ extension UsageStore {
     func reportedWindows(for id: ProviderID) -> [UsageWindow] {
         let projection = XSubscriptionGrouping.project(reported, presentProviders: Set(enabled))
         return (projection.snapshots[projection.owner(for: id)] ?? states[id]?.snapshot)?.windows ?? []
+    }
+
+    /// The balance a reading holds beside its limits, for under the panel
+    /// card's arrow; the reading as shown has it taken out.
+    func sideBalanceRow(for id: ProviderID) -> UsageWindow? {
+        let projection = XSubscriptionGrouping.project(reported, presentProviders: Set(enabled))
+        return (projection.snapshots[projection.owner(for: id)] ?? reported[id])?.sideBalanceRow
     }
 
     func isWindowHidden(_ windowID: String, for id: ProviderID) -> Bool {

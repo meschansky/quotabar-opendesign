@@ -45,6 +45,25 @@ final class GivenCreditsTests: XCTestCase {
         XCTAssertEqual(window.credit?.caption, L10n.t("Given 62,500 credits", "赠送 62,500 点"))
     }
 
+    /// Of several grants only the soonest runs out at the row's deadline,
+    /// so the reminder says how much of the balance that is.
+    func testSeveralGrantsSayWhatRunsOutFirst() throws {
+        let body = """
+        {"balance":"62500","expiring_balance_details":[
+          {"amount_granted":"50000","amount_remaining":"50000","expiry_date":"2027-01-01T00:00:00Z","grant_type":"promotional_credit"},
+          {"amount_granted":"20000","amount_remaining":"12500","expiry_date":"2026-10-20T00:00:00Z","grant_type":"promotional_credit"}]}
+        """
+        let grants = try XCTUnwrap(CodexProvider.creditGrants(Data(body.utf8), now: now))
+        var window = UsageWindow(title: "Credits")
+        window.credit = CreditAmount(amount: "62,500 credits")
+        CodexProvider.apply(grants, to: &window)
+        XCTAssertEqual(window.credit?.expiresAt, ISO8601DateFormatter().date(from: "2026-10-20T00:00:00Z"))
+        XCTAssertEqual(window.credit?.expiring, L10n.t("12,500 credits", "12,500 点"))
+
+        CodexProvider.apply(Array(grants.prefix(1)), to: &window)
+        XCTAssertNil(window.credit?.expiring, "one grant: all of it runs out together")
+    }
+
     func testSpentAndPassedGrantsAreDropped() throws {
         let body = """
         {"balance":"10","expiring_balance_details":[
@@ -145,7 +164,7 @@ final class GivenCreditsTests: XCTestCase {
      "seven_day":{"utilization":6.0,"resets_at":"2026-10-04T21:00:00+00:00","limit_dollars":null,
                   "used_dollars":null,"remaining_dollars":null,"locked_reason":null},
      "seven_day_opus":null,"cinder_cove":null,"cedar_ember":null,
-     "iguana_necktie":{"utilization":10.0,"resets_at":"2026-11-05T07:59:00+00:00","limit_dollars":250,
+     "iguana_necktie":{"utilization":10.0,"resets_at":"2027-11-05T07:59:00+00:00","limit_dollars":250,
                        "used_dollars":25.0,"remaining_dollars":225.0,"locked_reason":null},
      "extra_usage":{"is_enabled":false,"monthly_limit":null,"used_credits":null,"utilization":null},
      "limits":[{"kind":"weekly_all","group":"weekly","percent":6,"severity":"normal",
@@ -158,7 +177,7 @@ final class GivenCreditsTests: XCTestCase {
         let credit = try XCTUnwrap(snapshot.windows.first { $0.title == "Cloud session credit" })
         XCTAssertEqual(credit.usedPercent, 10)
         XCTAssertEqual(credit.credit?.amount, "$225.00")
-        XCTAssertEqual(credit.credit?.expiresAt, ISO8601DateFormatter().date(from: "2026-11-05T07:59:00Z"))
+        XCTAssertEqual(credit.credit?.expiresAt, ISO8601DateFormatter().date(from: "2027-11-05T07:59:00Z"))
         XCTAssertFalse(snapshot.upFrontWindows(for: .claude).contains { $0.id == credit.id })
         XCTAssertTrue(try XCTUnwrap(credit.detail).hasPrefix("$25.00 / $250.00"))
         XCTAssertNil(credit.resetsAt, "it runs out rather than resets")

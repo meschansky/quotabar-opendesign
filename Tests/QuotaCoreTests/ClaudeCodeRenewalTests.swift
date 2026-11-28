@@ -19,8 +19,62 @@ final class ClaudeCodeRenewalTests: XCTestCase {
         XCTAssertEqual(ClaudeCodeRenewal.trustKeys(screen: dialog), "\u{1b}[B")
         // Redrawn with the marker on Yes.
         XCTAssertEqual(ClaudeCodeRenewal.trustKeys(screen: dialog + "\n No, exit❯Yes, I trust this folder"), "\r")
+        // 2.1.325 redraws only the marker after an arrow: once one went down
+        // from "No, exit", that marker is on Yes.
+        let redrawn = dialog + "\n \n❯\n\n\n\n❯\n "
+        XCTAssertEqual(ClaudeCodeRenewal.trustKeys(screen: redrawn, movedDown: true), "\r")
+        XCTAssertEqual(ClaudeCodeRenewal.trustKeys(screen: redrawn, movedDown: false), "\u{1b}[B")
+        // Still drawn on No after the arrow: down again, never Enter.
+        XCTAssertEqual(ClaudeCodeRenewal.trustKeys(screen: dialog, movedDown: true), "\u{1b}[B")
         // The main screen's own prompt is not the dialog.
         XCTAssertNil(ClaudeCodeRenewal.trustKeys(screen: "❯ Try \"how does <filepath> work?\""))
+    }
+
+    /// Claude Code 2.1.325's first-run onboarding, as drawn in a config dir
+    /// signed in with `claude auth login`.
+    func testFirstRunOnboardingIsStepPastAndNothingElse() {
+        let theme = """
+        WelcometoClaudeCodev2.1.325
+        Let'sgetstarted.
+        Choosethetextstylethatlooksbestwithyourterminal
+        Tochangethislater,run/theme
+        Auto(matchterminal)
+        ❯✔Darkmode
+        Lightmode
+        """
+        XCTAssertEqual(ClaudeCodeRenewal.onboardingKeys(screen: theme), "\r")
+        XCTAssertTrue(ClaudeCodeRenewal.onboardingUp(screen: theme))
+        // Letters lost to cursor moves, as read off the terminal.
+        let notes = """
+        Scurity noes:
+        1. Claude can make misakes.
+        Learn more:https://code.claude.com/docs/en/security
+        Press Ener tocontinue…
+        """
+        XCTAssertEqual(ClaudeCodeRenewal.onboardingKeys(screen: notes), "\r")
+        XCTAssertTrue(ClaudeCodeRenewal.onboardingUp(screen: "Press Ener tocontinue…"))
+        // Still being drawn: nothing typed yet, nothing answered.
+        let drawing = "WelcometoClaudeCodev2.1.325\nLet'sgetstarted."
+        XCTAssertNil(ClaudeCodeRenewal.onboardingKeys(screen: drawing))
+        XCTAssertTrue(ClaudeCodeRenewal.onboardingUp(screen: drawing))
+        // A login method is never picked, and the main screen is left alone.
+        XCTAssertNil(ClaudeCodeRenewal.onboardingKeys(screen: "Select login method:\n❯ 1. Claude account with subscription"))
+        XCTAssertNil(ClaudeCodeRenewal.onboardingKeys(screen: dialog))
+        XCTAssertFalse(ClaudeCodeRenewal.onboardingUp(screen: "❯ Try \"fix typecheck errors\""))
+    }
+
+    /// `QUOTABAR_CLAUDE_RENEWAL_SERVICE=<keychain item> swift test --filter
+    /// testARealLaunchReachesStatus`: the whole launch against a real sign-in
+    /// on this Mac — onboarding and trust answered, `/status` reached.
+    func testARealLaunchReachesStatus() throws {
+        guard let service = ProcessInfo.processInfo.environment["QUOTABAR_CLAUDE_RENEWAL_SERVICE"] else {
+            throw XCTSkip("Set QUOTABAR_CLAUDE_RENEWAL_SERVICE to try a real launch.")
+        }
+        let binary = try XCTUnwrap(ClaudeCodeRenewal.claudeBinary())
+        let configDir = service == LocalCredentials.claudeService ? nil : try XCTUnwrap(LocalCredentials.claudeConfigDir(service: service))
+        let token = LocalCredentials.readClaudeNow(service: service).token
+        let outcome = ClaudeCodeRenewal.Session(binary: binary, service: service, configDir: configDir).run(replacing: token, force: true)
+        XCTAssertTrue(outcome == .renewed || outcome == .notNeeded, "\(outcome)")
     }
 
     func testEscapeSequencesAreReadThrough() {
@@ -45,23 +99,68 @@ final class ClaudeCodeRenewalTests: XCTestCase {
         XCTAssertEqual(found.lastPathComponent, "2.1.280")
     }
 
-    func testALaunchIsMadeAtMostEveryHalfHour() async {
+    /// Half an hour after a renewal that took; five minutes after one that
+    /// failed, so a moment offline does not cost half an hour of old figures.
+    func testALaunchWaitsHalfAnHourAfterSuccessAndFiveMinutesAfterFailure() async {
         UserDefaults.standard.removeObject(forKey: ClaudeCodeRenewal.defaultsKey)
         defer { UserDefaults.standard.removeObject(forKey: ClaudeCodeRenewal.defaultsKey) }
+        CLIRenewal.retryOnRequest(now: .distantPast)
         let gate = CLIRenewal.Gate(key: ClaudeCodeRenewal.defaultsKey)
         let now = Date()
         let first = await gate.run(now: now) { .failed("signed out") }
         XCTAssertEqual(first, .failed("signed out"))
         XCTAssertEqual(ClaudeCodeRenewal.lastAttempt?.outcome, "failed(\"signed out\")")
-        let soon = await gate.run(now: now.addingTimeInterval(600)) { .renewed }
+        let soon = await gate.run(now: now.addingTimeInterval(200)) { .renewed }
         XCTAssertEqual(soon, .coolingDown)
-        let later = await gate.run(now: now.addingTimeInterval(1_900)) { .renewed }
+        let later = await gate.run(now: now.addingTimeInterval(400)) { .renewed }
         XCTAssertEqual(later, .renewed)
+        let afterSuccess = await gate.run(now: now.addingTimeInterval(1_000)) { .failed("again") }
+        XCTAssertEqual(afterSuccess, .coolingDown)
+        let muchLater = await gate.run(now: now.addingTimeInterval(400 + 1_900)) { .renewed }
+        XCTAssertEqual(muchLater, .renewed)
+    }
+
+    /// The footer's refresh button: the wait left from an earlier failure is
+    /// cut to a minute, and the attempt it starts waits its own in full.
+    func testTheOwnersRefreshAsksAgainWithoutTheWholeWait() async {
+        UserDefaults.standard.removeObject(forKey: ClaudeCodeRenewal.defaultsKey)
+        defer {
+            UserDefaults.standard.removeObject(forKey: ClaudeCodeRenewal.defaultsKey)
+            CLIRenewal.retryOnRequest(now: .distantPast)
+        }
+        CLIRenewal.retryOnRequest(now: .distantPast)
+        let gate = CLIRenewal.Gate(key: ClaudeCodeRenewal.defaultsKey)
+        let now = Date()
+        _ = await gate.run(now: now) { .failed("offline") }
+        CLIRenewal.retryOnRequest(now: now.addingTimeInterval(30))
+        let atOnce = await gate.run(now: now.addingTimeInterval(30)) { .renewed }
+        XCTAssertEqual(atOnce, .coolingDown, "not at every press")
+        let asked = await gate.run(now: now.addingTimeInterval(90)) { .failed("still offline") }
+        XCTAssertEqual(asked, .failed("still offline"))
+        let next = await gate.run(now: now.addingTimeInterval(200)) { .renewed }
+        XCTAssertEqual(next, .coolingDown, "its own five minutes")
     }
 
     func testARunOutSignInSaysRunningClaudeCodeIsEnough() {
         XCTAssertTrue(ClaudeProvider.expiredMessage(nil).contains("Claude Code"))
         XCTAssertNotEqual(ClaudeProvider.expiredMessage(.noCLI), ClaudeProvider.expiredMessage(nil))
         XCTAssertEqual(ClaudeProvider.expiredMessage(.coolingDown), ClaudeProvider.expiredMessage(.failed("x")))
+    }
+
+    /// Refused for the rate: that sign-in is left alone for five minutes,
+    /// another is not, and the refusal is known by its body as well.
+    func testARateLimitedSignInIsLeftAloneForFiveMinutes() {
+        let hold = ClaudeProvider.RateLimitHold()
+        let now = Date()
+        XCTAssertFalse(hold.holding("a", now: now))
+        hold.note("a", now: now)
+        XCTAssertTrue(hold.holding("a", now: now.addingTimeInterval(299)))
+        XCTAssertFalse(hold.holding("b", now: now.addingTimeInterval(10)))
+        XCTAssertFalse(hold.holding("a", now: now.addingTimeInterval(301)))
+
+        let refused = Data(#"{"type":"error","error":{"type":"rate_limit_error","message":"Rate limited. Please try again later."}}"#.utf8)
+        XCTAssertTrue(ClaudeProvider.isRateLimitBody(refused))
+        XCTAssertFalse(ClaudeProvider.isRateLimitBody(Data(#"{"five_hour":{"utilization":12}}"#.utf8)))
+        XCTAssertFalse(ClaudeProvider.isRateLimitBody(Data(#"{"error":{"type":"authentication_error"}}"#.utf8)))
     }
 }
